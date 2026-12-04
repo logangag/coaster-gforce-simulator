@@ -46,6 +46,8 @@ set_website_framed(False)
 
 
 # Global constants are allowed by the project requirements.
+METERS_PER_MILE = 1609.344
+SECONDS_PER_HOUR = 3600
 GRAVITY = 9.81
 BRAKE_DURATION = 5.0
 
@@ -80,6 +82,44 @@ class State:
 
 # HELPER FUNCTIONS
 
+def format_speed(speed: float) -> str:
+    """Convert internal metric speed to miles per hour for display."""
+    return str(round(speed * SECONDS_PER_HOUR / METERS_PER_MILE, 2)) + " mph"
+
+
+def page_with_instructions(state: State, content: list) -> Page:
+    """Include the instructions button on every simulator screen."""
+    return Page(state, content + [Button("Instructions", "instructions")])
+
+
+@route
+def instructions(state: State) -> Page:
+    """Explain the controls and offer a way to resume the current coaster."""
+    destination = "index"
+    if state.elements:
+        if state.elements[-1].element_type == "Brake Run":
+            destination = "report_page"
+        else:
+            destination = "element_selection_page"
+    elif state.current_element_type == "Launch":
+        destination = "launch_page"
+    elif state.current_element_type == "90-degree Drop":
+        destination = "drop_page"
+
+    return Page(state, [
+        Header("Instructions"),
+        Table([
+            ["Start", "Name your coaster and choose a launch or drop."],
+            ["Launch", "Enter speed gained in mph per second and duration in seconds."],
+            ["Drop", "Enter the drop height and bottom curve radius in meters."],
+            ["Build", "Choose an element, enter its radius, then select Add Element."],
+            ["Banked turn", "Enter a bank angle between 0 and 90 degrees."],
+            ["Finish", "Finish Coaster adds brakes and shows your force report."]
+        ], header=["Step", "What to do"]),
+        Button("Continue", destination)
+    ])
+
+
 def initial_state() -> State:
     """Create an empty coaster with fresh lists."""
     return State("", [], "", 0.0, [])
@@ -92,7 +132,7 @@ def positive_number(value: float) -> bool:
 
 def invalid_selection(state: State) -> Page:
     """Display an unsupported-selection message with a recovery action."""
-    return Page(state, [
+    return page_with_instructions(state, [
         Header("Invalid Selection"),
         "Choose an available track element to continue.",
         HorizontalRule(),
@@ -133,7 +173,7 @@ def element_error(state: State, message: str, radius: float,
 
     content.append(Button("Try Again", "add_element_action"))
 
-    return Page(state, content)
+    return page_with_instructions(state, content)
 
 
 def calculate_element(element_type: str, speed: float, radius: float,
@@ -214,7 +254,7 @@ def describe_element(element: TrackElement) -> list[str]:
     """Build report lines showing an element's forces and threshold result."""
     lines = [
         element.name,
-        "Entry speed: " + str(round(element.entry_speed, 2)) + " m/s",
+        "Entry speed: " + format_speed(element.entry_speed),
         "Vertical G-force (bottom/crest/level): "
         + str(round(element.vertical_g, 2)),
         "Lateral G-force: " + str(round(element.lateral_g, 2))
@@ -229,8 +269,7 @@ def describe_element(element: TrackElement) -> list[str]:
     if "top_vertical_g" in element.parameters:
         lines.append(
             "Loop top speed: "
-            + str(round(element.parameters["top_speed"], 2))
-            + " m/s"
+            + format_speed(element.parameters["top_speed"])
         )
         lines.append(
             "Loop top vertical G-force: "
@@ -250,7 +289,7 @@ def describe_element(element: TrackElement) -> list[str]:
 @route
 def index(state: State) -> Page:
     """Display the simulator overview and new-coaster inputs."""
-    return Page(state, [
+    return page_with_instructions(state, [
         Header("Roller Coaster G-Force Simulator"),
         "Design your coaster. Explore the forces. Review the results.",
         HorizontalRule(),
@@ -308,7 +347,7 @@ def begin_coaster(state: State, coaster_name: str,
 @route
 def launch_page(state: State) -> Page:
     """Display launch instructions, input guidance, and configuration fields."""
-    return Page(state, [
+    return page_with_instructions(state, [
         Header("Configure Your Launch"),
         "Give your coaster its starting speed with a powered launch.",
         HorizontalRule(),
@@ -316,7 +355,7 @@ def launch_page(state: State) -> Page:
         Header("Launch Settings", 2),
         Table(
             [
-                ["Acceleration", "How quickly speed increases.", "m/s²"],
+                ["Acceleration", "How quickly speed increases.", "mph per second"],
                 ["Duration", "How long the launch accelerates.", "seconds"]
             ],
             header=["Setting", "Meaning", "Unit"]
@@ -326,7 +365,7 @@ def launch_page(state: State) -> Page:
 
         HorizontalRule(),
         Header("Configure Launch", 2),
-        "Launch acceleration (m/s²):",
+        "Launch acceleration (mph per second):",
         TextBox("acceleration", 10.0),
         "Launch duration (seconds):",
         TextBox("duration", 3.0),
@@ -340,11 +379,11 @@ def save_launch(state: State, acceleration: float,
                 duration: float) -> Page:
     """Validate launch inputs, save the launch, and update the speed."""
     if not positive_number(acceleration) or not positive_number(duration):
-        return Page(state, [
+        return page_with_instructions(state, [
             Header("Invalid Input"),
             HorizontalRule(),
             "Acceleration and duration must be finite numbers greater than zero.",
-            "Enter launch acceleration (m/s²):",
+            "Enter launch acceleration (mph per second):",
             TextBox("acceleration", acceleration),
             "Enter launch duration (seconds):",
             TextBox("duration", duration),
@@ -352,6 +391,8 @@ def save_launch(state: State, acceleration: float,
         ])
 
     entry_speed = state.current_speed
+    # Convert the entered mph per second to metric acceleration for physics.
+    acceleration = acceleration * METERS_PER_MILE / SECONDS_PER_HOUR
     forward_g = acceleration / GRAVITY
     new_speed = entry_speed + acceleration * duration
 
@@ -379,7 +420,7 @@ def save_launch(state: State, acceleration: float,
 @route
 def drop_page(state: State) -> Page:
     """Display drop instructions, geometry guidance, and configuration fields."""
-    return Page(state, [
+    return page_with_instructions(state, [
         Header("Configure Your 90-Degree Drop"),
         "Turn height into speed, then curve out of the drop.",
         HorizontalRule(),
@@ -411,7 +452,7 @@ def save_drop(state: State, drop_height: float,
               curve_radius: float) -> Page:
     """Validate drop inputs and calculate bottom speed and rider force."""
     if not positive_number(drop_height) or not positive_number(curve_radius):
-        return Page(state, [
+        return page_with_instructions(state, [
             Header("Invalid Input"),
             HorizontalRule(),
             "Drop height and curve radius must be finite numbers greater than zero.",
@@ -467,7 +508,7 @@ def element_selection_page(state: State) -> Page:
             [
                 ["Name", state.coaster_name],
                 ["Current speed",
-                 str(round(state.current_speed, 2)) + " m/s"],
+                 format_speed(state.current_speed)],
                 ["Elements added", str(len(state.elements))]
             ],
             header=["Detail", "Current Value"]
@@ -482,7 +523,7 @@ def element_selection_page(state: State) -> Page:
             track_rows.append([
                 str(element_number),
                 element.name,
-                str(round(element.entry_speed, 2)) + " m/s"
+                format_speed(element.entry_speed)
             ])
             element_number += 1
 
@@ -520,7 +561,7 @@ def element_selection_page(state: State) -> Page:
         Button("Finish Coaster", "finish_track")
     ])
 
-    return Page(state, content)
+    return page_with_instructions(state, content)
 
 
 @route
@@ -548,7 +589,7 @@ def element_config_page(state: State) -> Page:
                 ["Coaster", state.coaster_name],
                 ["Selected element", state.current_element_type],
                 ["Entry speed",
-                 str(round(state.current_speed, 2)) + " m/s"]
+                 format_speed(state.current_speed)]
             ],
             header=["Detail", "Value"]
         ),
@@ -594,7 +635,7 @@ def element_config_page(state: State) -> Page:
         Button("Add Element", "add_element_action")
     ])
 
-    return Page(state, content)
+    return page_with_instructions(state, content)
 
 
 @route
@@ -740,8 +781,7 @@ def report_page(state: State) -> Page:
         )
         content.append(
             "Entry speed: "
-            + str(round(element.entry_speed, 2))
-            + " m/s"
+            + format_speed(element.entry_speed)
         )
 
         force_rows = [
@@ -775,8 +815,7 @@ def report_page(state: State) -> Page:
             ])
             content.append(
                 "Loop top speed: "
-                + str(round(element.parameters["top_speed"], 2))
-                + " m/s"
+                + format_speed(element.parameters["top_speed"])
             )
 
         content.append(
@@ -798,7 +837,7 @@ def report_page(state: State) -> Page:
         Button("Start a New Coaster", "restart_action")
     )
 
-    return Page(state, content)
+    return page_with_instructions(state, content)
 
 
 @route
@@ -878,7 +917,7 @@ def test_launch_page() -> None:
 def test_save_launch() -> None:
     """Check launch speed, stored parameters, and invalid input rejection."""
     state = initial_state()
-    page = save_launch(state, 10.0, 3.0)
+    page = save_launch(state, 10.0 * SECONDS_PER_HOUR / METERS_PER_MILE, 3.0)
 
     assert_equal(state.current_speed, 30.0)
     assert_equal(state.elements, [TrackElement(
@@ -907,7 +946,7 @@ def test_save_launch() -> None:
     assert_equal(page.content[0], Header("Invalid Input"))
     assert_equal(len(state.elements), 1)
 
-    save_launch(state, 2.0, 5.0)
+    save_launch(state, 2.0 * SECONDS_PER_HOUR / METERS_PER_MILE, 5.0)
 
     assert_equal(state.elements[-1].entry_speed, 30.0)
     assert_equal(state.current_speed, 40.0)
@@ -964,7 +1003,7 @@ def test_element_selection_page() -> None:
         Table(
             [
                 ["Name", "Comet"],
-                ["Current speed", "30.0 m/s"],
+                ["Current speed", "67.11 mph"],
                 ["Elements added", "0"]
             ],
             header=["Detail", "Current Value"]
@@ -1082,7 +1121,7 @@ def test_finish_track() -> None:
     )
     assert_equal(state.elements, [])
 
-    save_launch(state, 10.0, 3.0)
+    save_launch(state, 10.0 * SECONDS_PER_HOUR / METERS_PER_MILE, 3.0)
     page = finish_track(state)
 
     assert_equal(page.content[0], Header("Final Coaster Report"))
@@ -1218,8 +1257,21 @@ def test_helpers() -> None:
     )
 
 
+def test_instructions() -> None:
+    """Check help access, return navigation, and displayed speed units."""
+    state = initial_state()
+    assert_equal(Button("Instructions", "instructions") in index(state).content, True)
+    assert_equal(instructions(state).content[-1], Button("Continue", "index"))
+    save_launch(state, 10.0, 3.0)
+    assert_equal(format_speed(state.current_speed), "30.0 mph")
+    assert_equal(instructions(state).content[-1], Button("Continue", "element_selection_page"))
+    finish_track(state)
+    assert_equal(instructions(state).content[-1], Button("Continue", "report_page"))
+
+
 def run_tests() -> None:
     """Run Bakery tests for all thirteen routes and the helper functions."""
+    test_instructions()
     test_index()
     test_begin_coaster()
     test_launch_page()
